@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vue Éclatée - Frein à Tambour 3D Détaillé</title>
+    <!-- Tailwind CSS pour l'interface utilisateur -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a; /* Bleu très foncé (Slate 900) */
+            background-image: radial-gradient(circle at 50% 50%, #1e293b 0%, #020617 100%);
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        /* Style pour les étiquettes 3D projetées en 2D */
+        .label {
+            position: absolute;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid #38bdf8;
+            color: #e0f2fe;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            font-weight: 500;
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            white-space: nowrap;
+            transition: opacity 0.2s ease, transform 0.1s ease;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.6);
+            backdrop-filter: blur(4px);
+            z-index: 10;
+        }
+        .label::after {
+            content: '';
+            position: absolute;
+            bottom: -6px;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 6px 6px 0;
+            border-style: solid;
+            border-color: rgba(15, 23, 42, 0.85) transparent transparent transparent;
+        }
+        #ui-panel {
+            background: rgba(30, 41, 59, 0.85);
+            backdrop-filter: blur(12px);
+            border-color: rgba(71, 85, 105, 0.5);
+        }
+        /* Masquer l'UI sur les très petits écrans pour privilégier la 3D */
+        @media (max-width: 640px) {
+            #ui-panel {
+                width: calc(100% - 2rem);
+                bottom: 1rem;
+                top: auto;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Conteneur principal pour le rendu 3D -->
+    <div id="canvas-container"></div>
+
+    <!-- Conteneur pour les étiquettes dynamiques -->
+    <div id="labels-container"></div>
+
+    <!-- Panneau de contrôle UI -->
+    <div id="ui-panel" class="absolute top-4 right-4 p-5 rounded-2xl border shadow-2xl w-80 z-20">
+        <h1 class="text-2xl font-bold mb-1 text-white tracking-tight">Frein à Tambour</h1>
+        <p class="text-xs text-sky-400 mb-5 font-semibold tracking-wider uppercase">Modèle 3D Ultra-Détaillé</p>
+        
+        <div class="mb-5">
+            <div class="flex justify-between items-center mb-2">
+                <label for="explode-slider" class="block text-sm font-medium text-slate-200">
+                    Niveau d'éclatement
+                </label>
+                <span id="explode-val" class="text-xs font-mono text-sky-300">55%</span>
+            </div>
+            <input type="range" id="explode-slider" min="0" max="100" value="55" 
+                   class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-sky-500 hover:accent-sky-400 transition-all">
+        </div>
+
+        <button id="auto-rotate-btn" class="w-full py-2 mb-5 bg-slate-700 hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors flex justify-center items-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+            Rotation Automatique : ON
+        </button>
+
+        <div class="flex flex-col gap-2 text-xs text-slate-300">
+            <div class="flex items-center gap-3 bg-slate-800/80 p-2.5 rounded-lg border border-slate-700">
+                <svg class="w-5 h-5 text-sky-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"></path></svg>
+                <span>Clic gauche + glisser pour pivoter</span>
+            </div>
+            <div class="flex items-center gap-3 bg-slate-800/80 p-2.5 rounded-lg border border-slate-700">
+                <svg class="w-5 h-5 text-sky-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7"></path></svg>
+                <span>Molette pour zoomer</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Import de Three.js et OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        // --- 1. CONFIGURATION INITIALE ---
+        const container = document.getElementById('canvas-container');
+        const labelsContainer = document.getElementById('labels-container');
+        const slider = document.getElementById('explode-slider');
+        const sliderValDisplay = document.getElementById('explode-val');
+        const rotateBtn = document.getElementById('auto-rotate-btn');
+
+        const scene = new THREE.Scene();
+
+        const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(22, 25, 32);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Opti perf
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.8;
+        controls.maxDistance = 60;
+        controls.minDistance = 10;
+
+        rotateBtn.addEventListener('click', () => {
+            controls.autoRotate = !controls.autoRotate;
+            rotateBtn.innerHTML = controls.autoRotate 
+                ? '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg> Rotation Automatique : ON'
+                : '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg> Rotation Automatique : OFF';
+        });
+
+        controls.addEventListener('start', () => { 
+            controls.autoRotate = false; 
+            rotateBtn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg> Rotation Automatique : OFF';
+        });
+
+        // --- 2. ÉCLAIRAGE ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        const mainLight = new THREE.DirectionalLight(0xfff5e6, 1.2);
+        mainLight.position.set(15, 20, 15);
+        mainLight.castShadow = true;
+        mainLight.shadow.mapSize.width = 2048;
+        mainLight.shadow.mapSize.height = 2048;
+        mainLight.shadow.camera.near = 0.5;
+        mainLight.shadow.camera.far = 50;
+        mainLight.shadow.camera.left = -15;
+        mainLight.shadow.camera.right = 15;
+        mainLight.shadow.camera.top = 15;
+        mainLight.shadow.camera.bottom = -15;
+        mainLight.shadow.bias = -0.0005;
+        scene.add(mainLight);
+
+        const fillLight = new THREE.DirectionalLight(0x88bbff, 0.6);
+        fillLight.position.set(-15, -5, -15);
+        scene.add(fillLight);
+
+        const rimLight = new THREE.SpotLight(0xffffff, 1.5, 0, Math.PI/4, 0.5, 1);
+        rimLight.position.set(0, 15, -20);
+        rimLight.lookAt(0,0,0);
+        scene.add(rimLight);
+
+        // --- 3. GÉNÉRATION DE TEXTURES PROCÉDURALES (BUMP MAPS) ---
+        function createNoiseTexture(roughness = 1.0, scale = 1.0) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            const imgData = ctx.createImageData(canvas.width, canvas.height);
+            for(let i=0; i<imgData.data.length; i+=4) {
+                // Algorithme de bruit simple
+                let val = (Math.random() * 255) * roughness;
+                imgData.data[i] = val;
+                imgData.data[i+1] = val;
+                imgData.data[i+2] = val;
+                imgData.data[i+3] = 255;
+            }
+            ctx.putImageData(imgData, 0, 0);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(scale, scale);
+            return tex;
+        }
+
+        const rustBump = createNoiseTexture(1.0, 2.0);
+        const castIronBump = createNoiseTexture(0.5, 4.0);
+        const padBump = createNoiseTexture(0.8, 1.0);
+
+        // --- 4. MATÉRIAUX ---
+        const matRusty = new THREE.MeshStandardMaterial({ 
+            color: 0x6e3b22, roughness: 0.95, metalness: 0.2,
+            bumpMap: rustBump, bumpScale: 0.08
+        });
+        
+        const matDarkMetal = new THREE.MeshStandardMaterial({ 
+            color: 0x1f2124, roughness: 0.7, metalness: 0.6,
+            bumpMap: castIronBump, bumpScale: 0.02
+        });
+        
+        const matCastIron = new THREE.MeshStandardMaterial({ 
+            color: 0x3d3f42, roughness: 0.8, metalness: 0.5,
+            bumpMap: castIronBump, bumpScale: 0.04
+        });
+
+        const matSteel = new THREE.MeshStandardMaterial({ 
+            color: 0x8a929a, roughness: 0.4, metalness: 0.8 
+        });
+        
+        const matCleanSteel = new THREE.MeshStandardMaterial({ 
+            color: 0xbac0c7, roughness: 0.2, metalness: 0.9 
+        });
+
+        const matPad = new THREE.MeshStandardMaterial({ 
+            color: 0x181818, roughness: 1.0, metalness: 0.0,
+            bumpMap: padBump, bumpScale: 0.03
+        });
+
+        const matBrass = new THREE.MeshStandardMaterial({ 
+            color: 0x9a7b42, roughness: 0.4, metalness: 0.85 
+        });
+
+        const matRubber = new THREE.MeshStandardMaterial({
+            color: 0x050505, roughness: 0.9, metalness: 0.0
+        });
+
+        // Outil : Ressort Hélicoïdal
+        class HelicalCurve extends THREE.Curve {
+            constructor(radius = 0.2, coils = 12, length = 4) {
+                super();
+                this.radius = radius;
+                this.coils = coils;
+                this.length = length;
+            }
+            getPoint(t, optionalTarget = new THREE.Vector3()) {
+                const x = Math.cos(t * this.coils * Math.PI * 2) * this.radius;
+                const y = Math.sin(t * this.coils * Math.PI * 2) * this.radius;
+                const z = (t - 0.5) * this.length;
+                return optionalTarget.set(x, y, z);
+            }
+        }
+
+        // --- 5. CRÉATION DES COMPOSANTS ---
+        const parts = [];
+
+        function addPart(group, name, explodeFactor) {
+            scene.add(group);
+            const labelEl = document.createElement('div');
+            labelEl.className = 'label';
+            labelEl.textContent = name;
+            labelsContainer.appendChild(labelEl);
+
+            parts.push({
+                mesh: group, name: name, baseY: group.position.y, explodeFactor: explodeFactor, element: labelEl
+            });
+        }
+
+        // ==========================================
+        // A. Arbre d'essieu et Roulement
+        // ==========================================
+        const axleBaseGroup = new THREE.Group();
+        
+        // Axe principal
+        const axleMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 12, 32), matRusty);
+        axleMesh.position.y = -4;
+        axleMesh.castShadow = true;
+        axleMesh.receiveShadow = true;
+        axleBaseGroup.add(axleMesh);
+        
+        // Cannelures (Splines)
+        const splineGroup = new THREE.Group();
+        const splineCount = 24;
+        for(let i = 0; i < splineCount; i++) {
+            const spline = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.5, 0.08), matCleanSteel);
+            const angle = (i / splineCount) * Math.PI * 2;
+            spline.position.set(Math.cos(angle)*0.6, 1.25, Math.sin(angle)*0.6);
+            spline.rotation.y = -angle;
+            splineGroup.add(spline);
+        }
+        const innerCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 2.5, 32), matCleanSteel);
+        innerCyl.position.y = 1.25;
+        splineGroup.add(innerCyl);
+        axleBaseGroup.add(splineGroup);
+
+        // Roulement à billes (Wheel Bearing)
+        const bearingGroup = new THREE.Group();
+        bearingGroup.position.y = -0.5;
+        
+        const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.65, 0.15, 8, 32), matCleanSteel);
+        innerRing.rotation.x = Math.PI/2;
+        bearingGroup.add(innerRing);
+        
+        const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.2, 8, 32), matSteel);
+        outerRing.rotation.x = Math.PI/2;
+        bearingGroup.add(outerRing);
+
+        const ballsCount = 12;
+        const ballGeo = new THREE.SphereGeometry(0.18, 16, 16);
+        for(let i=0; i<ballsCount; i++) {
+            const ball = new THREE.Mesh(ballGeo, matCleanSteel);
+            const angle = (i/ballsCount) * Math.PI*2;
+            ball.position.set(Math.cos(angle)*0.88, 0, Math.sin(angle)*0.88);
+            bearingGroup.add(ball);
+        }
+        axleBaseGroup.add(bearingGroup);
+
+        addPart(axleBaseGroup, "Arbre & Roulement", -5);
+
+        // ==========================================
+        // B. Flasque (Plaque d'ancrage)
+        // ==========================================
+        const backPlateGroup = new THREE.Group();
+        
+        // Plaque principale
+        const plateGeo = new THREE.CylinderGeometry(5.2, 5.2, 0.25, 64);
+        const plateMesh = new THREE.Mesh(plateGeo, matDarkMetal);
+        plateMesh.castShadow = true; plateMesh.receiveShadow = true;
+        backPlateGroup.add(plateMesh);
+        
+        // Lèvre anti-poussière
+        const lipMesh = new THREE.Mesh(new THREE.TorusGeometry(5.1, 0.12, 16, 64), matDarkMetal);
+        lipMesh.rotation.x = Math.PI / 2;
+        lipMesh.position.y = 0.12;
+        backPlateGroup.add(lipMesh);
+
+        // Cylindre central de montage
+        const centerMount = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 0.5, 32), matCastIron);
+        centerMount.position.y = 0.1;
+        backPlateGroup.add(centerMount);
+        
+        const centerHole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.6, 32), new THREE.MeshBasicMaterial({color: 0x000000}));
+        centerHole.position.y = 0.05;
+        backPlateGroup.add(centerHole);
+
+        // Boulons d'ancrage et renforts
+        for(let i=0; i<4; i++) {
+            const angle = (i * Math.PI)/2 + Math.PI/4;
+            const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.4, 6), matRusty);
+            bolt.position.set(Math.cos(angle)*2.8, -0.1, Math.sin(angle)*2.8);
+            backPlateGroup.add(bolt);
+            
+            // Nervures de renfort
+            const rib = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.25, 1.5), matDarkMetal);
+            rib.position.set(Math.cos(angle)*2.0, 0, Math.sin(angle)*2.0);
+            rib.rotation.y = -angle;
+            backPlateGroup.add(rib);
+        }
+
+        addPart(backPlateGroup, "Flasque (Plaque d'ancrage)", -1);
+
+        // ==========================================
+        // C. Composants Internes (Cylindre & Réglage)
+        // ==========================================
+        const internalsGroup = new THREE.Group();
+        
+        // --- Cylindre de roue ---
+        const wheelCylGroup = new THREE.Group();
+        const wcBody = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 2.2, 32), matCastIron);
+        wcBody.rotation.z = Math.PI / 2;
+        wcBody.castShadow = true;
+        wheelCylGroup.add(wcBody);
+        
+        // Vis de purge (Bleeder valve) au dos du cylindre
+        const bleederGroup = new THREE.Group();
+        bleederGroup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.2, 6), matBrass)); // Hex base
+        const bleederTip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 16), matBrass);
+        bleederTip.position.y = 0.2;
+        bleederGroup.add(bleederTip);
+        bleederGroup.rotation.x = -Math.PI/4;
+        bleederGroup.position.set(0.5, 0.3, -0.3);
+        wheelCylGroup.add(bleederGroup);
+
+        // Raccord de ligne de frein hydraulique
+        const lineFitting = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.3, 6), matSteel);
+        lineFitting.rotation.x = Math.PI/2;
+        lineFitting.position.set(-0.5, 0, -0.4);
+        wheelCylGroup.add(lineFitting);
+
+        // Pistons et soufflets
+        const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 3.0, 32), matCleanSteel);
+        piston.rotation.z = Math.PI / 2;
+        wheelCylGroup.add(piston);
+        
+        const bootGeo = new THREE.SphereGeometry(0.35, 16, 16, 0, Math.PI*2, 0, Math.PI/2);
+        const boot1 = new THREE.Mesh(bootGeo, matRubber);
+        boot1.rotation.z = -Math.PI/2; boot1.position.x = 1.1;
+        wheelCylGroup.add(boot1);
+        const boot2 = new THREE.Mesh(bootGeo, matRubber);
+        boot2.rotation.z = Math.PI/2; boot2.position.x = -1.1;
+        wheelCylGroup.add(boot2);
+
+        wheelCylGroup.position.set(0, 0.4, -3.8); 
+        internalsGroup.add(wheelCylGroup);
+
+        // --- Mécanisme de réglage (Ajusteur) ---
+        const adjusterGroup = new THREE.Group();
+        const adjBody = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.8, 32), matSteel);
+        adjBody.rotation.z = Math.PI / 2;
+        adjBody.castShadow = true;
+        adjusterGroup.add(adjBody);
+        
+        // Molette crantée (Star wheel)
+        const starWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.2, 16), matBrass);
+        starWheel.rotation.z = Math.PI / 2;
+        starWheel.position.x = 0.5;
+        // Dents de la molette
+        for(let i=0; i<16; i++){
+            const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.1), matBrass);
+            tooth.position.set(0.5, Math.cos(i*Math.PI/8)*0.45, Math.sin(i*Math.PI/8)*0.45);
+            tooth.rotation.x = -i*Math.PI/8;
+            adjusterGroup.add(tooth);
+        }
+        adjusterGroup.add(starWheel);
+        
+        // Embouts en fourche
+        const endCapGeo = new THREE.BoxGeometry(0.15, 0.5, 0.4);
+        const endCap1 = new THREE.Mesh(endCapGeo, matSteel); endCap1.position.x = 1.1;
+        adjusterGroup.add(endCap1);
+        const endCap2 = new THREE.Mesh(endCapGeo, matSteel); endCap2.position.x = -1.1;
+        adjusterGroup.add(endCap2);
+
+        adjusterGroup.position.set(0, 0.4, 3.8);
+        internalsGroup.add(adjusterGroup);
+
+        addPart(internalsGroup, "Cylindre, Purge & Réglage", 2);
+
+        // ==========================================
+        // D. Mâchoires, Ressorts et Levier
+        // ==========================================
+        const shoesGroup = new THREE.Group();
+        
+        const shoeShape = new THREE.Shape();
+        shoeShape.absarc(0, 0, 4.8, 15 * Math.PI/180, 165 * Math.PI/180, false);
+        const shoeHole = new THREE.Path();
+        shoeHole.absarc(0, 0, 3.8, 15 * Math.PI/180, 165 * Math.PI/180, false);
+        shoeShape.holes.push(shoeHole);
+
+        const shoeGeo = new THREE.ExtrudeGeometry(shoeShape, { depth: 1.2, bevelEnabled: true, bevelSegments: 2, steps: 1, bevelSize: 0.03, bevelThickness: 0.03 });
+        
+        // Garniture (Friction Pad)
+        const padGeo = new THREE.CylinderGeometry(4.85, 4.85, 1.1, 64, 1, true, 25 * Math.PI/180, 130 * Math.PI/180);
+        
+        function createShoe(isLeft) {
+            const group = new THREE.Group();
+            
+            const metal = new THREE.Mesh(shoeGeo, matRusty);
+            metal.rotation.x = Math.PI / 2;
+            metal.castShadow = true;
+            group.add(metal);
+            
+            const pad = new THREE.Mesh(padGeo, matPad);
+            pad.material.side = THREE.DoubleSide;
+            pad.rotation.y = Math.PI / 2;
+            group.add(pad);
+
+            // Ajout de rivets sur la garniture
+            const rivetGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.05, 16);
+            const rivetCount = 10;
+            for(let i=0; i<rivetCount; i++) {
+                const rivet = new THREE.Mesh(rivetGeo, matBrass);
+                const angle = 35*Math.PI/180 + (i/(rivetCount-1)) * (110*Math.PI/180);
+                rivet.position.set(Math.cos(angle)*4.86, 0.3, Math.sin(angle)*4.86);
+                rivet.rotation.x = Math.PI/2;
+                rivet.rotation.z = -angle;
+                group.add(rivet);
+                
+                // Deuxième rangée de rivets
+                const rivet2 = rivet.clone();
+                rivet2.position.y = -0.3;
+                group.add(rivet2);
+            }
+
+            // Clou et ressort de maintien (Retaining pin)
+            const pinGroup = new THREE.Group();
+            pinGroup.position.set(0, 0, 4.3); // Milieu de la mâchoire
+            
+            const pinAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.5, 8), matCleanSteel);
+            pinAxle.rotation.x = Math.PI/2;
+            pinGroup.add(pinAxle);
+            
+            const pinCap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 16), matSteel);
+            pinCap.rotation.x = Math.PI/2;
+            pinCap.position.z = 0.6;
+            pinGroup.add(pinCap);
+            
+            const holdSpringCurve = new HelicalCurve(0.1, 5, 0.4);
+            const holdSpring = new THREE.Mesh(new THREE.TubeGeometry(holdSpringCurve, 32, 0.02, 8, false), matCleanSteel);
+            holdSpring.rotation.x = Math.PI/2;
+            holdSpring.position.z = 0.35;
+            pinGroup.add(holdSpring);
+
+            group.add(pinGroup);
+
+            return group;
+        }
+
+        // Mâchoire Gauche/Haut
+        const shoe1 = createShoe(true);
+        shoe1.rotation.z = Math.PI / 2;
+        shoe1.position.y = 0.6;
+        shoesGroup.add(shoe1);
+        
+        // Mâchoire Droite/Bas avec Levier de Frein à Main
+        const shoe2 = createShoe(false);
+        shoe2.rotation.z = -Math.PI / 2;
+        shoe2.position.y = 0.6;
+        
+        // Ajout du Levier de frein de stationnement
+        const pbLeverGeo = new THREE.BoxGeometry(0.2, 0.8, 3.5);
+        const pbLever = new THREE.Mesh(pbLeverGeo, matSteel);
+        pbLever.position.set(-0.5, 0.6, -1.0); // Décalé derrière la mâchoire
+        pbLever.rotation.y = -Math.PI/12;
+        pbLever.castShadow = true;
+        
+        // Axe de pivot du levier
+        const leverPivot = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.4, 16), matSteel);
+        leverPivot.rotation.z = Math.PI/2;
+        leverPivot.position.set(-0.3, 0.6, 0.5);
+        shoe2.add(leverPivot);
+        shoe2.add(pbLever);
+
+        shoesGroup.add(shoe2);
+
+        // Grands Ressorts de rappel
+        const springCurve1 = new HelicalCurve(0.18, 16, 4.2);
+        const spring1 = new THREE.Mesh(new THREE.TubeGeometry(springCurve1, 128, 0.04, 8, false), matCleanSteel);
+        spring1.rotation.y = Math.PI / 2;
+        spring1.position.set(0, 0.9, -2.5); // Haut
+        spring1.castShadow = true;
+        shoesGroup.add(spring1);
+
+        const springCurve2 = new HelicalCurve(0.15, 12, 3.6);
+        const spring2 = new THREE.Mesh(new THREE.TubeGeometry(springCurve2, 100, 0.035, 8, false), matSteel); 
+        spring2.rotation.y = Math.PI / 2;
+        spring2.position.set(0, 0.4, 2.7); // Bas
+        spring2.castShadow = true;
+        shoesGroup.add(spring2);
+
+        addPart(shoesGroup, "Mâchoires, Ressorts & Levier", 5);
+
+        // ==========================================
+        // E. Tambour de frein (Brake Drum)
+        // ==========================================
+        const drumGroup = new THREE.Group();
+        const drumPoints = [];
+        drumPoints.push(new THREE.Vector2(1.5, 0));   // Trou central
+        drumPoints.push(new THREE.Vector2(5.5, 0));   // Base plate
+        
+        // Nervures de refroidissement plus détaillées et nombreuses
+        let yPos = 0;
+        for(let i=0; i<6; i++) {
+            drumPoints.push(new THREE.Vector2(5.5, yPos));
+            drumPoints.push(new THREE.Vector2(5.9, yPos + 0.05)); // Pointe de l'aileron
+            drumPoints.push(new THREE.Vector2(5.9, yPos + 0.15));
+            drumPoints.push(new THREE.Vector2(5.5, yPos + 0.25));
+            yPos += 0.4;
+        }
+        
+        drumPoints.push(new THREE.Vector2(5.5, 2.5)); // Bord supérieur
+        drumPoints.push(new THREE.Vector2(4.9, 2.5)); // Lèvre épaisse
+        
+        // Petit chanfrein d'usure intérieur
+        drumPoints.push(new THREE.Vector2(4.9, 2.3)); 
+        drumPoints.push(new THREE.Vector2(4.85, 2.2)); // Zone frottée par les garnitures
+        
+        drumPoints.push(new THREE.Vector2(4.85, 0.5)); // Mur intérieur
+        drumPoints.push(new THREE.Vector2(1.5, 0.5)); // Retour vers le centre
+        
+        const drumGeo = new THREE.LatheGeometry(drumPoints, 128);
+        const drumMesh = new THREE.Mesh(drumGeo, matCastIron);
+        drumMesh.castShadow = true;
+        drumMesh.receiveShadow = true;
+        drumGroup.add(drumMesh);
+        
+        // Masselotte d'équilibrage soudée à l'extérieur
+        const weightMesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.8, 0.6), matRusty);
+        weightMesh.position.set(5.6, 1.2, 0);
+        drumGroup.add(weightMesh);
+
+        // Trous pour les goujons
+        const drumHoleMat = new THREE.MeshBasicMaterial({color: 0x050505});
+        for(let i=0; i<4; i++) {
+            const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.6, 16), drumHoleMat);
+            const angle = (i * Math.PI)/2;
+            hole.position.set(Math.cos(angle)*3.8, 0.25, Math.sin(angle)*3.8);
+            drumGroup.add(hole);
+        }
+
+        addPart(drumGroup, "Tambour de frein (Nervuré)", 10);
+
+        // ==========================================
+        // F. Moyeu et goujons
+        // ==========================================
+        const hubGroup = new THREE.Group();
+        
+        const hubShape = new THREE.Shape();
+        const rOuter = 5.3;
+        const rInner = 3.3;
+        for (let i = 0; i < 8; i++) {
+            const angle = (i * Math.PI) / 4;
+            const radius = (i % 2 === 0) ? rOuter : rInner;
+            if (i === 0) hubShape.moveTo(radius, 0);
+            else {
+                const cpAngle = angle - Math.PI/8;
+                const cpRadius = (rOuter + rInner) / 2.3;
+                hubShape.quadraticCurveTo(Math.cos(cpAngle)*cpRadius, Math.sin(cpAngle)*cpRadius, Math.cos(angle)*radius, Math.sin(angle)*radius);
+            }
+        }
+        const hubHole = new THREE.Path();
+        hubHole.absarc(0, 0, 1.4, 0, Math.PI * 2, false);
+        hubShape.holes.push(hubHole);
+
+        const hubMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(hubShape, { depth: 0.45, bevelEnabled: true, bevelSegments: 3, steps: 1, bevelSize: 0.08, bevelThickness: 0.08 }), matDarkMetal);
+        hubMesh.rotation.x = Math.PI / 2;
+        hubMesh.position.y = 0.45;
+        hubMesh.castShadow = true; hubMesh.receiveShadow = true;
+        hubGroup.add(hubMesh);
+
+        // Col central
+        const centerCollar = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.7, 0.9, 32), matRusty);
+        centerCollar.position.y = 0.45;
+        hubGroup.add(centerCollar);
+
+        // Goujons de roue (Studs) ultra-détaillés
+        const studDist = 3.8;
+        for (let i = 0; i < 4; i++) {
+            const angle = (i * Math.PI) / 2;
+            const studContainer = new THREE.Group();
+            
+            // Base pressée
+            const studBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.3, 16), matSteel);
+            studBase.position.y = 0.15;
+            studContainer.add(studBase);
+            
+            // Filetage simulé
+            const threadGeo = new THREE.CylinderGeometry(0.18, 0.18, 2.2, 16, 30);
+            const studThread = new THREE.Mesh(threadGeo, matCleanSteel);
+            studThread.position.y = 1.4;
+            studContainer.add(studThread);
+
+            studContainer.position.set(Math.cos(angle) * studDist, 0.45, Math.sin(angle) * studDist);
+            studContainer.castShadow = true;
+            hubGroup.add(studContainer);
+        }
+        addPart(hubGroup, "Moyeu & Goujons", 15);
+
+        // ==========================================
+        // G. Fixation Centrale : Rondelle, Écrou à créneaux & Goupille
+        // ==========================================
+        const lockGroup = new THREE.Group();
+        
+        // Rondelle (Washer) épaisse
+        const washer = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.15, 32), matCleanSteel);
+        washer.position.y = 0.075;
+        lockGroup.add(washer);
+
+        // Écrou à créneaux (Castle Nut)
+        const castleNut = new THREE.Group();
+        castleNut.position.y = 0.15 + 0.3; // Au dessus de la rondelle
+        
+        // Base Hexagonale
+        const hexNut = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.6, 6), matSteel);
+        hexNut.castShadow = true;
+        castleNut.add(hexNut);
+        
+        // Créneaux (Castles)
+        for(let i=0; i<6; i++) {
+            const castlePiece = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.25), matSteel);
+            const angle = i * Math.PI/3;
+            castlePiece.position.set(Math.cos(angle)*0.65, 0.45, Math.sin(angle)*0.65);
+            castlePiece.rotation.y = -angle;
+            castleNut.add(castlePiece);
+        }
+        lockGroup.add(castleNut);
+
+        // Bout d'arbre fileté qui dépasse
+        const topAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.6, 32), matCleanSteel);
+        topAxle.position.y = 0.8;
+        lockGroup.add(topAxle);
+        
+        // Trou pour la goupille dans l'arbre
+        const pinHole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.2, 16), new THREE.MeshBasicMaterial({color:0x000000}));
+        pinHole.rotation.x = Math.PI/2;
+        pinHole.position.y = 1.05;
+        lockGroup.add(pinHole);
+
+        // Goupille fendue (Cotter Pin)
+        const cotterPinGroup = new THREE.Group();
+        cotterPinGroup.position.y = 1.05;
+        cotterPinGroup.rotation.y = Math.PI/6; // Alignée avec un creux
+        
+        // Boucle de la goupille
+        const pinLoop = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.05, 8, 16, Math.PI), matBrass);
+        pinLoop.position.z = 0.7;
+        cotterPinGroup.add(pinLoop);
+        
+        // Les deux branches
+        const branch1 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.8, 8), matBrass);
+        branch1.rotation.x = Math.PI/2;
+        branch1.position.set(0, 0.04, -0.2);
+        cotterPinGroup.add(branch1);
+        
+        const branch2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.8, 8), matBrass);
+        branch2.rotation.x = Math.PI/2;
+        branch2.position.set(0, -0.04, -0.2);
+        
+        // Plier les bouts de la goupille
+        const fold1 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 8), matBrass);
+        fold1.rotation.x = Math.PI/4;
+        fold1.position.set(0, 0.2, -1.2);
+        cotterPinGroup.add(fold1);
+        
+        const fold2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.4, 8), matBrass);
+        fold2.rotation.x = -Math.PI/3;
+        fold2.position.set(0, -0.15, -1.15);
+        cotterPinGroup.add(fold2);
+
+        cotterPinGroup.add(branch2);
+        lockGroup.add(cotterPinGroup);
+
+        addPart(lockGroup, "Rondelle, Écrou à créneaux & Goupille", 20);
+
+
+        // --- 6. LOGIQUE D'ANIMATION ET DE RENDU ---
+
+        slider.addEventListener('input', (e) => {
+            sliderValDisplay.textContent = `${e.target.value}%`;
+        });
+
+        function updateExplosion() {
+            // Courbe d'accélération (ease-out)
+            const rawVal = slider.value / 100; 
+            const val = 1 - Math.pow(1 - rawVal, 2.5);
+            
+            parts.forEach(part => {
+                // Déplacement sur l'axe Y
+                part.mesh.position.y = part.baseY + (part.explodeFactor * val);
+            });
+        }
+
+        function updateLabels() {
+            const tempV = new THREE.Vector3();
+            
+            parts.forEach(part => {
+                // Obtenir la position mondiale du groupe
+                part.mesh.getWorldPosition(tempV);
+                
+                // Décalage pour ne pas superposer exactement au centre de l'objet
+                tempV.x += 4.5;
+                tempV.y += 0.8;
+
+                tempV.project(camera);
+
+                const x = (tempV.x * .5 + .5) * window.innerWidth;
+                const y = (tempV.y * -.5 + .5) * window.innerHeight;
+
+                part.element.style.transform = `translate(-50%, -50%) translate(${x}px,${y}px)`;
+                
+                // Cacher l'étiquette si l'objet est derrière la caméra
+                part.element.style.opacity = tempV.z > 1 ? "0" : "1";
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            updateExplosion();
+            controls.update();
+            renderer.render(scene, camera);
+            updateLabels();
+        }
+
+        // --- 7. GESTION DU REDIMENSIONNEMENT ---
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Lancement
+        animate();
+
+    </script>
+</body>
+</html>
